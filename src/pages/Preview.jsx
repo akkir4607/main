@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import './Preview.css';
 import ImgWin from '../images/2010.jpg';
 import ImgHack from '../images/2009.jpg';
@@ -24,7 +25,7 @@ const BOARDS = [
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
-function buildWorld(scene) {
+function buildWorld(scene, envMap) {
   const mats = {};
   const mat = (c) => (mats[c] ||= new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
   const add = (geo, m, x, y, z, parent = scene) => {
@@ -65,6 +66,7 @@ function buildWorld(scene) {
   const tiled = (t, x, y) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(x, y); return t; };
 
   const colliders = [];
+  const crowd = [];
   const updates = [];
   const collide = (x, z, r) => colliders.push({ p: new THREE.Vector3(x, 0, z), r });
 
@@ -94,7 +96,7 @@ function buildWorld(scene) {
     s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\ntransformed.x += sin(uTime*2.0 + instanceMatrix[3].x + instanceMatrix[3].z*0.7)*position.y*position.y*0.7;');
   };
-  const grass = new THREE.InstancedMesh(blade, grassMat, 45000);
+  const grass = new THREE.InstancedMesh(blade, grassMat, window.matchMedia('(pointer: coarse)').matches ? 14000 : 45000);
   const d = new THREE.Object3D();
   for (let i = 0; i < grass.count; i++) {
     d.position.set(rand(-45, -10.2), 0, rand(-250, 25));
@@ -120,7 +122,7 @@ function buildWorld(scene) {
   const leaves = new THREE.InstancedMesh(leaf, new THREE.MeshStandardMaterial({ roughness: 1 }), N * 4);
   const col = new THREE.Color();
   for (let i = 0; i < N; i++) {
-    const x = i % 5 ? rand(-48, -16) : rand(27, 55);
+    const x = i % 5 ? rand(-48, -16) : rand(27.5, 33);
     let z = rand(-260, 25);
     if (Math.abs(z + 60) < 9 || Math.abs(z + 160) < 9) z += 20;
     d.rotation.set(0, 0, 0); d.scale.setScalar(1); d.position.set(x, 1.5, z); d.updateMatrix();
@@ -139,7 +141,7 @@ function buildWorld(scene) {
   // People
   const person = (shirt, x, z, act, ry = 0) => {
     const g = new THREE.Group();
-    g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g);
+    g.position.set(x, 0, z); g.rotation.y = ry; scene.add(g); crowd.push(g);
     const skin = [0xc68e6b, 0x8d5a3b, 0xe0ac84][Math.abs(Math.round(x + z)) % 3];
     const capsule = (r, l, c, px, py, p) => add(new THREE.CapsuleGeometry(r, l, 4, 10), c, px, py, 0, p);
     const limb = (px, py, c) => {
@@ -181,16 +183,13 @@ function buildWorld(scene) {
 
   // Shops with shopkeepers
   const names = ['Chai Point', 'Bakery', 'Book House', 'Cycle Repair', 'Fresh Fruits', 'Code Café'];
-  const walls = [0xd8c3a0, 0xb5654a, 0x8fa7a0, 0xc9b6c4];
+  const walls = [0xe8e6e1, 0x414b57, 0xa9744f, 0xc3ccd3];
   const glow = new THREE.MeshStandardMaterial({ color: 0x33414d, emissive: 0xffb35c, emissiveIntensity: 0.45, metalness: 0.5, roughness: 0.2 });
   const brick = walls.map((c) => {
     const t = tiled(canvasTex(256, 256, (g) => {
       g.fillStyle = `#${c.toString(16).padStart(6, '0')}`; g.fillRect(0, 0, 256, 256);
-      for (let row = 0; row < 16; row++)
-        for (let n = 0; n < 9; n++) {
-          g.fillStyle = `rgba(60,20,0,${rand(0.03, 0.2)})`;
-          g.fillRect(n * 32 - (row % 2) * 16, row * 16, 30, 14);
-        }
+      g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 3;
+      for (let n = 0; n < 8; n++) g.strokeRect((n % 4) * 64, n < 4 ? 0 : 128, 64, 128);
     }), 4, 3);
     return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 2, roughness: 0.9 });
   });
@@ -224,6 +223,7 @@ function buildWorld(scene) {
     cyl(0.4, 0.6, 2.4, 0xb8b2a6, -22, 1.5, z);
     collide(-22, z, 4.2);
     const drops = Array.from({ length: 80 }, () => ball(0.07, 0xcdeeff, -22, 3, z));
+    drops.forEach((o) => (o.userData.live = true));
     updates.push((t) => drops.forEach((o, i) => {
       const k = (t * 0.8 + i / 80) % 1;
       const a = i * 2.4;
@@ -303,10 +303,22 @@ function buildWorld(scene) {
     scene.add(cloud);
     updates.push((t) => (cloud.position.x = ((start + t * 1.5 + 900) % 600) - 300));
   }
-  for (let i = 0; i < 70; i++) {
-    const h = rand(10, 38);
-    box(rand(8, 16), h, rand(8, 14), [0x8a93a6, 0xa89a94, 0x76839a][i % 3],
-      (i % 2 ? 1 : -1) * rand(68, 110), h / 2, rand(-340, 40));
+  const towers = ['#8fb3cc', '#6f8fa6', '#b9c6cf', '#4d6b7a'].map((tint) => {
+    const t = canvasTex(128, 256, (g) => {
+      g.fillStyle = tint; g.fillRect(0, 0, 128, 256);
+      for (let y = 4; y < 256; y += 16)
+        for (let x = 4; x < 128; x += 21) {
+          g.fillStyle = Math.random() < 0.2 ? '#ffd99a' : 'rgba(10,20,35,0.45)';
+          g.fillRect(x, y, 18, 12);
+        }
+    });
+    return new THREE.MeshStandardMaterial({ map: tiled(t, 2, 3), metalness: 0.65, roughness: 0.15, envMap });
+  });
+  for (let i = 0; i < 30; i++) {
+    const h = rand(22, 55), w = rand(9, 14);
+    const x = i % 2 ? rand(42, 62) : -rand(60, 85), z = 30 - Math.floor(i / 2) * 22;
+    box(w, h, w, towers[i % 4], x, h / 2, z);
+    box(w * 0.7, 2.5, w * 0.7, 0x2f3640, x, h + 1.2, z);
   }
   for (let i = 0; i < 14; i++) {
     const bird = new THREE.Group(); scene.add(bird);
@@ -328,46 +340,87 @@ function buildWorld(scene) {
   }
   scene.add(flowers);
   updates.push((t) => (wind.value = t));
-  return { colliders, updates, boards };
+  // Merge static meshes so the browser has far fewer objects to draw
+  const batches = new Map();
+  scene.children
+    .filter((o) => o.isMesh && !o.isInstancedMesh && o.castShadow && !o.userData.live && o.material.isMeshStandardMaterial)
+    .forEach((o) => {
+      o.updateMatrix();
+      const key = `${o.material.uuid}:${Math.round(o.position.z / 80)}`;
+      if (!batches.has(key)) batches.set(key, { m: o.material, list: [] });
+      const geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      batches.get(key).list.push(geo.applyMatrix4(o.matrix));
+      o.geometry.dispose();
+      scene.remove(o);
+    });
+  batches.forEach(({ m, list }) => {
+    const o = new THREE.Mesh(mergeGeometries(list), m);
+    o.castShadow = o.receiveShadow = true;
+    scene.add(o);
+    list.forEach((geo) => geo.dispose());
+  });
+
+  return { colliders, updates, boards, crowd };
 }
 
 function buildCar(scene, color = 0xc1121f) {
   const car = new THREE.Group();
   const body = new THREE.Group();
   car.add(body);
-  const env = { metalness: 0.7, roughness: 0.22 };
-  const paint = new THREE.MeshPhysicalMaterial({ color, clearcoat: 1, ...env });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x101c28, metalness: 0.9, roughness: 0.05 });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xdddddd, metalness: 1, roughness: 0.25 });
+  const std = (o) => new THREE.MeshStandardMaterial(o);
+  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.75, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const glass = std({ color: 0x0b141d, metalness: 0.95, roughness: 0.03 });
+  const black = std({ color: 0x0d0e10, roughness: 0.7 });
+  const alloy = std({ color: 0xcfd3d8, metalness: 1, roughness: 0.22 });
+  const led = (c, i) => std({ color: c, emissive: c, emissiveIntensity: i });
+  const head = led(0xeaf6ff, 3), tail = led(0xd0000f, 1.2);
   const add = (geo, m, x = 0, y = 0, z = 0, p = body) => {
     const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; p.add(o); return o;
   };
-  const profile = (pts, width, m) => {
-    const s = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
-    const g = new THREE.ExtrudeGeometry(s, { depth: width, bevelSize: 0.12, bevelThickness: 0.12, bevelSegments: 5 });
-    add(g.rotateY(-Math.PI / 2).translate(width / 2, 0, 0), m);
-  };
-  profile([[-2.2, 0.5], [2.2, 0.5], [2.3, 0.85], [1.1, 1.12], [-2.2, 1.18]], 1.85, paint);
-  profile([[-1.5, 1.2], [1, 1.2], [0.25, 1.78], [-0.9, 1.8]], 1.6, glass);
-  add(new THREE.BoxGeometry(1.7, 0.1, 1.15), paint, 0, 1.9, -0.33);
-  const lamp = (c) => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 2 });
-  const tail = lamp(0xaa0000);
-  [-1.08, 1.08].forEach((x) => add(new THREE.BoxGeometry(0.28, 0.18, 0.2), paint, x, 1.25, 0.8));
-  [-0.65, 0.65].forEach((x) => {
-    add(new THREE.BoxGeometry(0.45, 0.13, 0.1), lamp(0xfff2cc), x, 0.8, 2.38);
-    add(new THREE.BoxGeometry(0.5, 0.13, 0.1), tail, x, 0.95, -2.34);
+  const box = (w, h, d, m, x, y, z, p) => add(new THREE.BoxGeometry(w, h, d), m, x, y, z, p);
+  const extrude = (shape, width, m) => add(new THREE.ExtrudeGeometry(shape,
+    { depth: width, bevelSize: 0.07, bevelThickness: 0.1, bevelSegments: 5, curveSegments: 24 })
+    .rotateY(-Math.PI / 2).translate(width / 2, 0, 0), m);
+
+  const side = new THREE.Shape();
+  side.moveTo(-2.25, 0.46);
+  side.absarc(-1.4, 0.46, 0.58, Math.PI, 0, true);
+  side.lineTo(0.87, 0.46);
+  side.absarc(1.45, 0.46, 0.58, Math.PI, 0, true);
+  side.lineTo(2.28, 0.46);
+  side.quadraticCurveTo(2.48, 0.7, 2.22, 0.88);
+  side.quadraticCurveTo(1.7, 1.08, 0.9, 1.15);
+  side.lineTo(-1.9, 1.22);
+  side.quadraticCurveTo(-2.4, 1.15, -2.25, 0.46);
+  extrude(side, 1.85, paint);
+  const top = new THREE.Shape();
+  top.moveTo(-1.65, 1.2);
+  top.quadraticCurveTo(-0.95, 1.85, -0.2, 1.84);
+  top.quadraticCurveTo(0.45, 1.8, 1.2, 1.17);
+  extrude(top, 1.5, glass);
+  box(1.56, 0.05, 0.85, paint, 0, 1.93, -0.28);
+  box(1.4, 0.5, 4, black, 0, 0.62, 0);
+  box(1.2, 0.18, 0.08, black, 0, 0.62, 2.41);
+  box(1.8, 0.07, 0.1, tail, 0, 1, -2.31);
+  [-1, 1].forEach((n) => {
+    box(0.55, 0.07, 0.1, head, n * 0.62, 0.83, 2.37);
+    box(0.26, 0.14, 0.2, paint, n * 1.12, 1.3, 0.8);
+    box(0.03, 0.04, 0.26, alloy, n * 1.03, 1.05, -0.2);
   });
   const wheels = [[-1.05, 1.45], [1.05, 1.45], [-1.05, -1.4], [1.05, -1.4]].map(([x, z]) => {
     const steer = new THREE.Group(); steer.position.set(x, 0.46, z); car.add(steer);
     const spin = new THREE.Group(); steer.add(spin);
-    add(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 28), rubber, 0, 0, 0, spin).rotation.z = Math.PI / 2;
-    add(new THREE.CylinderGeometry(0.27, 0.27, 0.36, 20), chrome, 0, 0, 0, spin).rotation.z = Math.PI / 2;
-    add(new THREE.BoxGeometry(0.38, 0.5, 0.08), chrome, 0, 0, 0, spin);
+    const disc = (radius, width, m) =>
+      add(new THREE.CylinderGeometry(radius, radius, width, 32), m, 0, 0, 0, spin).rotation.set(0, 0, Math.PI / 2);
+    disc(0.46, 0.32, black);
+    disc(0.34, 0.33, alloy);
+    disc(0.29, 0.34, black);
+    disc(0.09, 0.38, alloy);
+    for (let i = 0; i < 5; i++) box(0.36, 0.06, 0.62, alloy, 0, 0, 0, spin).rotation.x = (i * Math.PI) / 5;
     return { steer, spin, front: z > 0 };
   });
   scene.add(car);
-  return { car, body, tail, wheels, shiny: [paint, glass, chrome] };
+  return { car, body, tail, wheels, shiny: [paint, glass, alloy] };
 }
 
 export default function Preview() {
@@ -423,12 +476,12 @@ export default function Preview() {
     scene.add(sky, new THREE.HemisphereLight(0xcfe4ff, 0x5a6b3a, 1.5));
     const sun = new THREE.DirectionalLight(0xffdcae, 3.6);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.setScalar(window.matchMedia('(pointer: coarse)').matches ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, far: 200 });
     sun.shadow.bias = -0.0004;
     scene.add(sun, sun.target);
 
-    const { colliders, updates, boards } = buildWorld(scene);
+    const { colliders, updates, boards, crowd } = buildWorld(scene, envMap);
     const { car, body, tail, wheels, shiny } = buildCar(scene);
     const reflect = (list) => list.forEach((m) => { m.envMap = envMap; m.envMapIntensity = 0.7; });
     reflect(shiny);
@@ -450,7 +503,7 @@ export default function Preview() {
     composer.addPass(new UnrealBloomPass(new THREE.Vector2(1, 1), 0.3, 0.4, 1.6));
     composer.addPass(new OutputPass());
 
-    let speed = 0, steer = 0, heading = Math.PI, raf, last = performance.now();
+    let view = 0, speed = 0, steer = 0, heading = Math.PI, raf, last = performance.now();
     car.position.set(2.5, 0, 8);
     const k = keys.current;
     const fwd = new THREE.Vector3(), target = new THREE.Vector3(), push = new THREE.Vector3();
@@ -460,6 +513,7 @@ export default function Preview() {
       k[e.code] = true;
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       if (e.code === 'KeyE' && nearRef.current) navigate(nearRef.current.route);
+      if (e.code === 'KeyC' && !e.repeat) view = (view + 1) % 3;
       if (e.code === 'KeyR') { car.position.set(2.5, 0, 8); heading = Math.PI; speed = 0; }
     };
     const up = (e) => (k[e.code] = false);
@@ -476,7 +530,20 @@ export default function Preview() {
     window.addEventListener('resize', resize);
     resize();
 
+    let frames = 0, since = performance.now(), ratio = renderer.getPixelRatio();
+    const views = [[-9.5, 4.6, 6], [-15, 10, 14], [0.3, 2.35, 22]];
     const loop = (now) => {
+      frames++;
+      if (now - since > 2000) {
+        if (now - since < 3000 && (frames * 1000) / (now - since) < 42 && ratio > 0.75) {
+          ratio -= 0.25;
+          renderer.setPixelRatio(ratio);
+          composer.setPixelRatio(ratio);
+          resize();
+        }
+        frames = 0;
+        since = now;
+      }
       const dt = THREE.MathUtils.clamp((now - last) / 1000, 0.001, 0.05);
       const before = speed;
       last = now;
@@ -523,13 +590,17 @@ export default function Preview() {
       });
       updates.forEach((f) => f(now / 1000));
 
-      target.copy(car.position).addScaledVector(fwd, -9.5).setY(4.6);
-      camera.position.lerp(target, 1 - Math.exp(-5 * dt));
-      camera.lookAt(target.copy(car.position).addScaledVector(fwd, 6).setY(2));
+      const [back, height, ahead] = views[view];
+      target.copy(car.position).addScaledVector(fwd, back).setY(height);
+      camera.position.lerp(target, view === 2 ? 1 : 1 - Math.exp(-5 * dt));
+      camera.lookAt(target.copy(car.position).addScaledVector(fwd, ahead).setY(2));
+      camera.fov = THREE.MathUtils.damp(camera.fov, (camera.aspect < 1 ? 78 : 58) + Math.abs(speed) * 0.35, 4, dt);
+      camera.updateProjectionMatrix();
+      crowd.forEach((g) => (g.visible = Math.abs(g.position.z - car.position.z) < 90));
       sun.position.copy(car.position).addScaledVector(sunDir, 90);
       sun.target.position.copy(car.position);
 
-      const found = boards.find((b) => b.pos.distanceTo(car.position) < 14) || null;
+      const found = boards.find((b) => Math.abs(b.pos.z - car.position.z) < 12 && Math.abs(b.pos.x - car.position.x) < 18) || null;
       if (found !== nearRef.current) { nearRef.current = found; setNear(found); }
       if (speedRef.current) speedRef.current.textContent = Math.round(Math.abs(speed) * 3.6);
       composer.render();
@@ -562,6 +633,7 @@ export default function Preview() {
     onPointerDown: () => (keys.current[code] = true),
     onPointerUp: () => (keys.current[code] = false),
     onPointerLeave: () => (keys.current[code] = false),
+    onContextMenu: (e) => e.preventDefault(),
     onPointerCancel: () => (keys.current[code] = false),
   });
 
@@ -576,7 +648,7 @@ export default function Preview() {
         </div>
       </header>
       <p className="preview-help">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>Space</kbd> brake, <kbd>R</kbd> restart
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> drive, <kbd>Space</kbd> brake, <kbd>R</kbd> restart, <kbd>C</kbd> camera
       </p>
       <div className="preview-speed"><span ref={speedRef}>0</span> km/h</div>
       {near && (
