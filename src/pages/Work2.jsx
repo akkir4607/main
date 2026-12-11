@@ -20,7 +20,7 @@ const projects = [
   {
     id: '03',
     title: 'AirGuard',
-    category: 'IOT & EMBEDDED SYSTEMS',
+    cateagory: 'IOT & EMBEDDED SYSTEMS',
     route: '/airguard',
     tags: ['IoT', 'C++', 'Sensors'],
   },
